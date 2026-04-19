@@ -1,0 +1,33 @@
+{
+  "name": "enhanced-flash-loan-arbitrage-bot",
+  "version": "1.0.0",
+  "description": "Enhanced flash loan arbitrage bot with multi-DEX monitoring, triangular arbitrage, and Flashbots protection",
+  "main": "bot/enhanced-bot.js",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "deploy:testnet": "hardhat run scripts/deploy-arbitrum.js --network arbitrumSepolia",
+    "deploy:arbitrum": "hardhat run scripts/deploy-arbitrum.js --network arbitrum",
+    "bot:testnet": "NETWORK=testnet node bot/enhanced-bot.js",
+    "bot:arbitrum": "NETWORK=arbitrum node bot/enhanced-bot.js",
+    "bot:multi-dex": "node bot/multi-dex-bot.js",
+    "bot:triangular": "node bot/triangular-arb.js",
+    "bot:flashbots": "node bot/flashbots-bot.js",
+    "bot:speed": "node bot/speed-optimized-bot.js",
+    "bot:auto": "node bot/auto-execute-bot.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.3.1",
+    "ethers": "^6.9.0",
+    "express": "^5.2.1",
+    "node-cron": "^4.2.1",
+    "winston": "^3.19.0",
+    "ws": "^8.20.0"
+  },
+  "devDependencies": {
+    "@aave/core-v3": "^1.19.3",
+    "@nomicfoundation/hardhat-toolbox": "^4.0.0",
+    "@openzeppelin/contracts": "^5.6.1",
+    "hardhat": "^2.19.4"
+  }
+}
