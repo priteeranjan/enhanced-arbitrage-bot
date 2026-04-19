@@ -12,10 +12,33 @@ A high-performance rewrite of the JS arbitrage bot.
 | Speed | ~50ms per scan | ~5ms per scan |
 | Memory | Node.js overhead | ~2MB binary |
 
+## Prerequisites — C toolchain required
+
+Rust crates that handle cryptography (TLS) require a C compiler to build.
+Pick **one** of the options below, then proceed to Quick Start.
+
+### Option A — MinGW via Scoop (recommended, ~350 MB, no Microsoft account)
+
+Run in **PowerShell** (not Git Bash):
+```powershell
+Set-ExecutionPolicy RemoteSigned -Scope CurrentUser -Force
+iwr -useb get.scoop.sh | iex
+scoop install mingw
+rustup default stable-x86_64-pc-windows-gnu
+```
+
+### Option B — Visual Studio Build Tools (~1.5 GB)
+
+Download from https://visualstudio.microsoft.com/visual-cpp-build-tools/  
+Select the **"Desktop development with C++"** workload.  
+No changes to the Rust toolchain needed after installation.
+
+---
+
 ## Quick Start
 
 ```bash
-# 1. Install Rust
+# 1. Install Rust  (skip if already installed)
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # 2. Configure

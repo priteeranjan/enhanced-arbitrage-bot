@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 mod config;
 mod dex;
 mod scanner;
@@ -89,7 +91,7 @@ async fn run_live(
     interval: Duration,
     with_triangular: bool,
 ) -> Result<()> {
-    use ethers::providers::{Http, Provider};
+    use ethers::providers::{Http, Middleware, Provider};
 
     let provider = Arc::new(Provider::<Http>::try_from(config.rpc_url.as_str())?);
 
