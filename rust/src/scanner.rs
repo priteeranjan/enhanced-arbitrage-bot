@@ -60,6 +60,7 @@ impl Scanner {
         for res in results.into_iter().flatten() {
             let (dex_name, pair_name, maybe_price) = res;
             if let Some(price) = maybe_price {
+                tracing::debug!("PRICE | {dex_name} | {pair_name} | {price}");
                 price_map.insert((dex_name, pair_name), price);
             }
         }
@@ -103,6 +104,11 @@ impl Scanner {
             }
 
             let spread_pct = (max.1 as f64 - min.1 as f64) / min.1 as f64 * 100.0;
+
+            // Spreads above 5% indicate stale/bad data (low-liquidity pools, price calc errors)
+            if spread_pct > 5.0 {
+                continue;
+            }
 
             // Gas on Arbitrum is ~$0.20-0.50 ≈ 0.0001-0.00025 ETH
             // Only report if spread justifies the flash loan + gas overhead

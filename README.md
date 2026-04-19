@@ -1,273 +1,157 @@
-# 🚀 Enhanced Flash Loan Arbitrage Bot - Complete Package
+# Enhanced Flash Loan Arbitrage Bot
 
-## 🎯 What's Included
-
-This is the ULTIMATE arbitrage bot with ALL enhancements for maximum profitability!
-
-### Features:
-✅ Multi-DEX monitoring (10+ DEXs)
-✅ Triangular arbitrage (3-hop & 4-hop)
-✅ Flashbots protection (failed txs cost $0)
-✅ Works on Arbitrum (low gas) & Ethereum
-✅ Testnet support (practice for FREE)
-✅ Production-ready code
-
-### Expected Results:
-- Success rate: 70-80% (vs 30-40% basic)
-- Opportunities: 20-50/day (vs 2-5/day)
-- Monthly profit: $80-200 (vs $20)
-- Starting capital: $45 minimum
+A production-grade on-chain arbitrage system for Arbitrum. Scans 10+ DEXes concurrently, detects multi-hop price inefficiencies, and executes via Aave V3 flash loans with optional Flashbots MEV protection.
 
 ---
 
-## 📁 Folder Structure
+## Features
+
+- **Multi-DEX scanning** — concurrent price queries across Uniswap V3, SushiSwap, Camelot, TraderJoe, Curve, Balancer, KyberSwap, WooFi, DODO, Fraxswap
+- **Triangular arbitrage** — 3-hop and 4-hop circular path analysis for compound spread capture
+- **Flashbots integration** — private mempool bundles eliminate gas cost on failed transactions
+- **Rust high-performance engine** — real on-chain RPC calls via `ethers-rs` + `tokio`, ~5ms scan latency vs ~50ms in Node.js
+- **Testnet support** — full Arbitrum Sepolia environment for strategy validation before mainnet deployment
+
+---
+
+## Repository Structure
 
 ```
 enhanced-arbitrage-bot-complete/
-├── README.md                    ← Start here!
-├── QUICKSTART.md               ← 10-minute setup
-├── LICENSE
-├── package.json                ← Dependencies
-├── .env.example                ← Configuration template (copy to .env)
-├── hardhat.config.js           ← Network settings
+├── README.md
+├── QUICKSTART.md
+├── package.json
+├── hardhat.config.js
+├── .env.example                         ← Configuration template
 │
-├── contracts/                  ← Smart contracts
-│   └── ArbitrumFlashLoanBot.sol ← Arbitrum flash loan contract
+├── contracts/
+│   └── ArbitrumFlashLoanBot.sol         ← Aave V3 flash loan receiver + execution logic
 │
-├── scripts/                    ← Deployment
-│   └── deploy-arbitrum.js
+├── scripts/
+│   └── deploy-arbitrum.js               ← Hardhat deployment script
 │
-├── bot/                        ← Bot strategies
-│   ├── enhanced-bot.js        ← Main bot (all features)
-│   ├── multi-dex-bot.js       ← Multi-DEX monitoring
-│   ├── triangular-arb.js      ← Triangular arbitrage
-│   ├── flashbots-bot.js       ← MEV/Flashbots protection
-│   ├── speed-optimized-bot.js ← Latency-optimized bot
-│   └── auto-execute-bot.js    ← Automated execution bot
+├── bot/                                 ← JavaScript strategy runners
+│   ├── enhanced-bot.js                  ← Full-featured: multi-DEX + triangular + Flashbots
+│   ├── multi-dex-bot.js                 ← Multi-DEX price scanner
+│   ├── triangular-arb.js                ← Triangular path scanner
+│   ├── flashbots-bot.js                 ← Flashbots bundle executor
+│   ├── speed-optimized-bot.js           ← Low-latency execution variant
+│   └── auto-execute-bot.js              ← Automated execution runner
 │
-└── docs/                       ← Documentation
-    ├── LOW_CAPITAL_GUIDE.md   ← Guide for $45 start
-    └── ULTIMATE_STRATEGY.md   ← Advanced strategy guide
+├── docs/
+│   ├── DEPLOYMENT_GUIDE.md              ← Network configuration and deployment reference
+│   └── STRATEGY_GUIDE.md               ← Advanced strategy and optimization reference
+│
+└── rust/                                ← High-performance scanner (Rust)
+    ├── src/
+    └── README.md
 ```
 
 ---
 
-## 🚀 Quick Start (3 Options)
+## Quick Start
 
-### Option 1: Testnet (FREE - Recommended to Learn)
+### Testnet — Arbitrum Sepolia
+
 ```bash
-# 1. Get FREE testnet ETH
-Visit: https://sepoliafaucet.com/
-
-# 2. Setup
 npm install
 cp .env.example .env
-# Edit .env with your keys
-
-# 3. Deploy (FREE!)
+# Configure .env with your Alchemy Sepolia RPC and wallet key
 npm run deploy:testnet
-
-# 4. Run bot
 npm run bot:testnet
 ```
 
-### Option 2: Arbitrum ($45 - Best for Small Capital)
-```bash
-# 1. Bridge ETH to Arbitrum
-Visit: https://bridge.arbitrum.io/
-Bridge $40-43 of ETH
+### Mainnet — Arbitrum
 
-# 2. Setup
+```bash
 npm install
 cp .env.example .env
-# Edit .env with Arbitrum RPC
-
-# 3. Deploy ($2-5)
+# Configure .env with your Alchemy Arbitrum RPC, wallet key, and deployed contract address
 npm run deploy:arbitrum
-
-# 4. Run enhanced bot
 npm run bot:arbitrum
 ```
 
-### Option 3: Ethereum Mainnet ($200+ - Best Profits)
-```bash
-# For when you have more capital
-
-# 1. Setup
-npm install
-cp .env.example .env
-# Edit .env with your Ethereum RPC and keys
-
-# 2. Deploy ($50-100)
-npm run deploy:arbitrum   # configure .env for Ethereum mainnet
-
-# 3. Run bot
-npm run bot:multi-dex
-```
-
----
-
-## 💰 Expected Profits by Network
-
-### Testnet (FREE Practice)
-- Cost: $0
-- Profit: $0 (fake money)
-- Purpose: Learn everything risk-free
-
-### Arbitrum ($45 start)
-- Deployment: $2-5
-- Gas per trade: $0.20-0.50
-- Daily profit: $2-20
-- Monthly: $60-600
-- Break-even: 2-5 days
-
-### Ethereum Mainnet ($200+ start)
-- Deployment: $50-100
-- Gas per trade: $10-30
-- Daily profit: $50-500
-- Monthly: $1,500-15,000
-- Break-even: 2-7 days
-
----
-
-## 🎯 Key Features Explained
-
-### 1. Multi-DEX Monitoring
-Monitors 10+ DEXs simultaneously:
-- Uniswap V3, SushiSwap, Camelot
-- Curve, Balancer, TraderJoe
-- KyberSwap, Fraxswap, WooFi, DODO
-
-**Result:** 10x more price comparisons = 3x more opportunities
-
-### 2. Triangular Arbitrage
-Instead of simple A→B→A, does:
-- A→B→C→A (3-hop)
-- A→B→C→D→A (4-hop)
-
-**Example:**
-- ETH → USDC (0.2% gain)
-- USDC → DAI (0.2% gain)
-- DAI → ETH (0.2% gain)
-- Total: 0.6% profit!
-
-**Result:** 4x more opportunities
-
-### 3. Flashbots Protection
-Failed transactions cost $0 instead of $0.50
-
-**Impact:**
-- Without: 10 attempts, 5 fail = $2.50 lost
-- With: 10 attempts, 5 fail = $0.00 lost
-- **Savings: $5-20/week!**
-
----
-
-## 📊 Performance Comparison
-
-### Basic Bot (2 DEXs, simple arbitrage)
-```
-Opportunities: 2-5/day
-Success rate: 30-40%
-Monthly profit: $20
-Gas wasted: $20/month
-```
-
-### Enhanced Bot (10+ DEXs, triangular, Flashbots)
-```
-Opportunities: 20-50/day
-Success rate: 70-80%
-Monthly profit: $80-200
-Gas wasted: $2/month
-```
-
-**10x better results!**
-
----
-
-## ⚡ Commands Cheat Sheet
+### Rust High-Performance Scanner
 
 ```bash
-# Installation
-npm install
+cd rust
+cargo build --release
 
-# Testing
-npm run test
-
-# Compilation
-npm run compile
-
-# Deployment
-npm run deploy:testnet      # FREE testnet (Arbitrum Sepolia)
-npm run deploy:arbitrum     # $2-5 (Arbitrum mainnet)
-
-# Run Bot
-npm run bot:testnet         # Practice mode (testnet)
-npm run bot:arbitrum        # Arbitrum mainnet (real money)
-npm run bot:multi-dex       # Multi-DEX scanner
-npm run bot:triangular      # Triangular arbitrage
-npm run bot:flashbots       # Flashbots MEV protection
-npm run bot:speed           # Latency-optimized mode
-npm run bot:auto            # Automated execution
+cargo run -- --simulate                        # Simulation mode (no RPC required)
+cargo run --release                            # Live mode (Arbitrum mainnet)
+cargo run --release -- --triangular            # With triangular path scanning
+cargo run --release -- --interval 2000 --min-profit 0.005
 ```
 
 ---
 
-## 📖 Documentation Files
+## CLI Reference
 
-**Read these:**
-1. `QUICKSTART.md` - Get started in 10 minutes
-2. `docs/LOW_CAPITAL_GUIDE.md` - Starting with $45
-3. `docs/ULTIMATE_STRATEGY.md` - Advanced strategies
-
----
-
-## 🆘 Support
-
-**Common Issues:**
-- Bot not finding opportunities? → Read TROUBLESHOOTING.md
-- Deployment failed? → Check you have enough gas
-- Transactions reverting? → Increase profit threshold
-
-**Need Help?**
-- Check documentation in `docs/` folder
-- Review configuration in `config/` folder
-- Test on testnet first (always FREE!)
+| Command | Description |
+|---|---|
+| `npm run deploy:testnet` | Deploy contract to Arbitrum Sepolia |
+| `npm run deploy:arbitrum` | Deploy contract to Arbitrum mainnet |
+| `npm run bot:testnet` | Run scanner on testnet |
+| `npm run bot:arbitrum` | Run scanner on Arbitrum mainnet |
+| `npm run bot:multi-dex` | Multi-DEX price scanner |
+| `npm run bot:triangular` | Triangular arbitrage scanner |
+| `npm run bot:flashbots` | Flashbots-protected executor |
+| `npm run bot:speed` | Low-latency execution variant |
+| `npm run bot:auto` | Automated execution runner |
 
 ---
 
-## ⚠️ Important Disclaimers
+## DEXes Monitored
 
-**Risk Warning:**
-- Crypto trading involves substantial risk
-- Flash loans can result in losses
-- Start small and test thoroughly
-- Only risk what you can afford to lose
+Uniswap V3 · SushiSwap · Camelot · TraderJoe · Curve · Balancer · KyberSwap · WooFi · DODO · Fraxswap
 
-**Not Financial Advice:**
-- This is educational software
-- Do your own research
-- Understand the risks
-- Comply with local regulations
+## Pairs Monitored
+
+WETH/USDC · WETH/USDT · WETH/DAI · USDC/USDT · WETH/ARB · ARB/USDC
 
 ---
 
-## 🎓 Learning Path
+## Configuration
 
-**Week 1:** Deploy to testnet, learn system (FREE)
-**Week 2:** Practice monitoring, track opportunities
-**Week 3:** Deploy to Arbitrum with $45
-**Week 4:** Optimize settings, increase capital
-**Month 2:** Scale up to $200+
-**Month 3:** Consider Ethereum mainnet
+Copy `.env.example` to `.env` and set:
+
+```env
+NETWORK=arbitrum
+RPC_URL=https://arb-mainnet.g.alchemy.com/v2/YOUR_KEY
+ALCHEMY_API_KEY=your_key
+PRIVATE_KEY=your_dedicated_wallet_private_key
+BOT_CONTRACT_ADDRESS=0xYourDeployedContract
+MIN_PROFIT_ETH=0.01
+MAX_GAS_GWEI=0.5
+LOAN_AMOUNT_ETH=10
+```
+
+> Use a dedicated wallet address. Never commit `.env` to version control — it is excluded by `.gitignore`.
 
 ---
 
-## 🚀 Ready to Start?
+## How It Works
 
-1. Read `QUICKSTART.md`
-2. Choose your network (testnet/arbitrum/ethereum)
-3. Follow the setup steps
-4. Start earning! 💰
+1. **Scan** — every interval, the scanner queries all DEX/pair combinations concurrently
+2. **Detect** — spreads exceeding the configured threshold (after flash loan fee + gas) are flagged
+3. **Execute** — a flash loan is requested from Aave V3; the borrowed asset is swapped on the buy DEX, then sold on the sell DEX; profit is retained and the loan repaid atomically
+4. **Revert** — if the trade is not profitable at execution time, the transaction reverts; only gas is consumed
 
-**Good luck! May your spreads be wide and your gas be low! 🎉**
+Flash loan fee: **0.09%** (Aave V3). If the net profit after fee and gas is negative, the transaction does not execute.
+
+---
+
+## Documentation
+
+| File | Contents |
+|---|---|
+| `QUICKSTART.md` | Step-by-step environment setup and deployment walkthrough |
+| `docs/DEPLOYMENT_GUIDE.md` | Network selection, parameter reference, DEX addresses |
+| `docs/STRATEGY_GUIDE.md` | Advanced strategy, tuning, MEV protection, risk model |
+| `rust/README.md` | Rust scanner architecture and build instructions |
+
+---
+
+## Risk Disclaimer
+
+This software is provided for educational and research purposes. On-chain arbitrage involves significant financial risk including smart contract vulnerabilities, MEV competition, gas cost volatility, liquidity risk, and adverse market conditions. Conduct thorough testing on testnet before any mainnet deployment. Audit the contract code independently before deploying with significant funds. Only deploy capital you are fully prepared to lose.

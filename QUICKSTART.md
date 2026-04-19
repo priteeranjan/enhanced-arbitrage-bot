@@ -1,179 +1,177 @@
-# ⚡ QUICKSTART - Get Running in 10 Minutes!
+# Quick Start
 
-Choose your path based on your capital:
+## Prerequisites
+
+- **Node.js 18+** — https://nodejs.org
+- **Alchemy account** — free tier sufficient; create an Arbitrum (or Sepolia) app at https://alchemy.com
+- **Dedicated wallet** — use a fresh address, never a primary or exchange wallet
+- **Rust toolchain** (Rust scanner only) — https://rustup.rs
 
 ---
 
-## 🆓 Option 1: FREE Testnet (RECOMMENDED FIRST!)
+## Option 1: Testnet — Arbitrum Sepolia
 
-Perfect for learning with ZERO risk!
+Validate your deployment pipeline and strategy with no real funds at risk.
 
-### Step 1: Get FREE Testnet ETH (2 minutes)
-```
-1. Go to: https://sepoliafaucet.com/
-2. Paste your MetaMask address
-3. Click "Send Me ETH"
-4. Get 0.5 testnet ETH (FREE!)
-```
+### Step 1 — Get testnet ETH
 
-### Step 2: Setup (3 minutes)
+Visit a Sepolia faucet and fund your wallet:
+- https://sepoliafaucet.com
+- https://sepolia-faucet.pk910.de
+
+### Step 2 — Configure environment
+
 ```bash
 npm install
 cp .env.example .env
-
-# Edit .env:
-# - Add your Alchemy API key (free from alchemy.com)
-# - Add your MetaMask private key
-# - Leave network as "sepolia"
 ```
 
-### Step 3: Deploy (2 minutes)
+Edit `.env`:
+
+```env
+NETWORK=sepolia
+RPC_URL=https://eth-sepolia.g.alchemy.com/v2/YOUR_KEY
+PRIVATE_KEY=your_wallet_private_key
+```
+
+### Step 3 — Deploy contract
+
 ```bash
 npm run deploy:testnet
-# Costs $0 - uses testnet ETH!
-
-# Copy the contract address shown
-# Add to .env: BOT_CONTRACT_ADDRESS=0x...
 ```
 
-### Step 4: Run! (1 minute)
+Copy the deployed contract address from the output and add it to `.env`:
+
+```env
+BOT_CONTRACT_ADDRESS=0xYourDeployedAddress
+```
+
+### Step 4 — Run the scanner
+
 ```bash
 npm run bot:testnet
-
-# You'll see:
-# ✅ Connected to Sepolia
-# 👀 Monitoring 10 DEXs, 6 pairs
-# 💰 Balance: 0.5 testnet ETH
 ```
-
-**Total time: 8 minutes | Total cost: $0**
 
 ---
 
-## 💵 Option 2: Arbitrum ($45 Start)
+## Option 2: Mainnet — Arbitrum
 
-Low gas, real profits!
+### Step 1 — Configure environment
 
-### Step 1: Bridge to Arbitrum (5 minutes)
-```
-1. Go to: https://bridge.arbitrum.io/
-2. Connect MetaMask
-3. Bridge $40-43 of ETH
-4. Wait 10-15 minutes
-5. Switch MetaMask to Arbitrum network
-```
-
-### Step 2: Setup (2 minutes)
 ```bash
 npm install
 cp .env.example .env
-
-# Edit .env:
-# - Change network to "arbitrum"
-# - Add Arbitrum Alchemy RPC
-# - Add your private key
 ```
 
-### Step 3: Deploy ($2-5)
+Edit `.env`:
+
+```env
+NETWORK=arbitrum
+RPC_URL=https://arb-mainnet.g.alchemy.com/v2/YOUR_KEY
+PRIVATE_KEY=your_wallet_private_key
+MIN_PROFIT_ETH=0.01
+MAX_GAS_GWEI=0.5
+LOAN_AMOUNT_ETH=10
+```
+
+### Step 2 — Deploy contract
+
 ```bash
 npm run deploy:arbitrum
-
-# Costs $2-5 in gas
-# Copy contract address to .env
 ```
 
-### Step 4: Run!
+Add the deployed address to `.env`:
+
+```env
+BOT_CONTRACT_ADDRESS=0xYourDeployedAddress
+```
+
+### Step 3 — Run the scanner
+
 ```bash
+# Full-featured bot (multi-DEX + triangular + Flashbots)
 npm run bot:arbitrum
 
-# REAL MONEY MODE!
-# Watch for profitable opportunities
+# Individual strategy modules
+npm run bot:multi-dex       # Multi-DEX scanner
+npm run bot:triangular      # Triangular arbitrage scanner
+npm run bot:flashbots       # Flashbots-protected executor
+npm run bot:speed           # Low-latency execution
+npm run bot:auto            # Automated execution
 ```
-
-**Total time: 20 minutes | Total cost: $2-5**
 
 ---
 
-## 🎯 After Setup
+## Option 3: Rust High-Performance Scanner
 
-### What to Expect
-
-**First Hour:**
-- Bot scans 10+ DEXs continuously
-- Looks for arbitrage opportunities
-- Shows opportunities in console
-
-**First Day:**
-- Testnet: See opportunities, learn system
-- Arbitrum: 2-10 real trades, $2-20 profit
-
-**First Week:**
-- Testnet: Build confidence
-- Arbitrum: $10-100 profit
-
-### Commands You'll Use
+The Rust scanner runs real on-chain RPC calls with ~5ms scan latency. Requires a C toolchain — see `rust/README.md` for prerequisites.
 
 ```bash
-# Check if bot is running
-npm run status
+cd rust
+cargo build --release
 
-# View opportunities found
+# Simulation mode (no RPC or .env required)
+cargo run -- --simulate
+
+# Live mode
+cargo run --release
+
+# Live with triangular arbitrage
+cargo run --release -- --triangular
+
+# Custom interval and profit threshold
+cargo run --release -- --interval 2000 --min-profit 0.005
+
+# All flags
+cargo run --release -- --triangular --interval 1500 --min-profit 0.008
+```
+
+---
+
+## What to Expect
+
+**First scan:** the bot connects, confirms chain ID, then begins polling all DEX/pair combinations concurrently.
+
+**Console output (live mode):**
+```
+Connected — chain ID: 42161
+OPPORTUNITY | WETH/USDC | Buy: SushiSwap → Sell: Camelot | Spread: 0.312% | Profit: 0.023 ETH
+```
+
+Opportunities are intermittent and competitive. Absence of signals is normal during low-volatility periods — monitor for at least 30–60 minutes before adjusting thresholds.
+
+---
+
+## Operational Commands
+
+```bash
+# View live log
 tail -f logs/opportunities.log
 
-# Withdraw profits
-npm run withdraw
+# Check wallet balance
+cast balance <wallet_address> --rpc-url $RPC_URL
 
-# Stop bot
+# Stop the bot
 Ctrl+C
 ```
 
 ---
 
-## 🆘 Troubleshooting
+## Troubleshooting
 
-**"npm: command not found"**
-→ Install Node.js: https://nodejs.org/
-
-**"No testnet ETH"**
-→ Visit faucet again: https://sepoliafaucet.com/
-
-**"Deployment failed"**
-→ Check you have enough ETH for gas
-
-**"No opportunities found"**
-→ Normal! Wait 10-30 minutes, opportunities come in waves
-
-**"Transaction reverted"**
-→ Someone else got the opportunity first (common)
+| Error | Solution |
+|---|---|
+| `npm: command not found` | Install Node.js: https://nodejs.org |
+| `Deployment failed` | Ensure wallet has ETH for gas |
+| `No opportunities found` | Normal — spreads are intermittent; lower `MIN_PROFIT_ETH` to observe near-threshold signals |
+| `Transaction reverted` | A competing bot captured the opportunity; this is expected behavior |
+| `cargo: command not found` | Install Rust: https://rustup.rs |
+| `ring` build error on Windows | Install MinGW via Scoop — see `rust/README.md` |
 
 ---
 
-## 📚 Next Steps
+## Next Steps
 
-1. **Read README.md** - Understand all features
-2. **Read docs/LOW_CAPITAL_GUIDE.md** - Guide for starting small
-3. **Read docs/ULTIMATE_STRATEGY.md** - Advanced strategies
-4. **Practice on testnet** - Get comfortable (1-2 weeks)
-4. **Deploy to Arbitrum** - Start earning with $45
-5. **Scale up** - Reinvest profits, grow capital
-
----
-
-## 💡 Pro Tips
-
-**For Success:**
-- ✅ Start on testnet (practice makes perfect)
-- ✅ Monitor for 24 hours before optimizing
-- ✅ Lower profit thresholds if no opportunities
-- ✅ Withdraw profits daily at first
-- ✅ Reinvest to grow faster
-
-**Avoid:**
-- ❌ Don't deploy to mainnet with < $200
-- ❌ Don't change settings randomly
-- ❌ Don't expect instant riches
-- ❌ Don't risk money you need
-
----
-
-**Ready? Pick your option and start now! 🚀**
+- `docs/DEPLOYMENT_GUIDE.md` — network selection, configuration parameters, DEX address reference
+- `docs/STRATEGY_GUIDE.md` — triangular arbitrage mechanics, Flashbots integration, threshold tuning, risk model
+- `rust/README.md` — Rust scanner architecture and Windows build instructions

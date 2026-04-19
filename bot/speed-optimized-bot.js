@@ -1,126 +1,141 @@
-// FASTER EXECUTION BOT - Reduced latency for better win rate
+// Speed-Optimized Arbitrage Bot
+// Pre-caches all contract instances at startup. Uses live gas pricing from feeData
+// rather than a fixed value — fixed gas risks overpaying or getting stuck below base fee.
+
 const ethers = require('ethers');
 require('dotenv').config();
+const { fetchAllV2Prices }  = require('./lib/prices');
+const { isGasAcceptable }   = require('./lib/gas');
+const { findOpportunities, encodeArbitrageParams } = require('./lib/opportunities');
+const { getCexPrices }      = require('./cex-feed');
 
-console.log('⚡ SPEED-OPTIMIZED ARBITRAGE BOT\n');
-
+// ── Pre-create at module load (speed optimization 1) ─────────────────────────
 const provider = new ethers.JsonRpcProvider(process.env.RPC_URL);
-const wallet = new ethers.Wallet(process.env.PRIVATE_KEY, provider);
+const wallet   = process.env.PRIVATE_KEY ? new ethers.Wallet(process.env.PRIVATE_KEY, provider) : null;
 
-const WETH = '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1';
-const USDC = '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8';
-const ARB = '0x912CE59144191C1204E64559FE8253a0e49E6548';
+const DEXES = {
+    SushiSwap: '0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506',
+    Camelot:   '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
+    TraderJoe: '0xb4315e873dBcf96Ffd0acd8EA43f689D8c20fB30',
+    Fraxswap:  '0x6E9e3E906fA956c9F0e20DF49dD63bA8b7FdA41B',
+};
+
+const PAIRS = [
+    { name: 'WETH/USDC', tokenIn: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', tokenOut: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 6  },
+    { name: 'WETH/USDT', tokenIn: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', tokenOut: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 6  },
+    { name: 'WETH/ARB',  tokenIn: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', tokenOut: '0x912CE59144191C1204E64559FE8253a0e49E6548', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 18 },
+    { name: 'ARB/USDC',  tokenIn: '0x912CE59144191C1204E64559FE8253a0e49E6548', tokenOut: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 6  },
+];
 
 const BOT_ABI = ['function executeArbitrage(address asset, uint256 amount, bytes calldata params) external'];
 
-let stats = { found: 0, tried: 0, wins: 0, fails: 0, profit: 0 };
+// Pre-create contract instance (speed optimization 2)
+const bot = (wallet && process.env.BOT_CONTRACT_ADDRESS)
+    ? new ethers.Contract(process.env.BOT_CONTRACT_ADDRESS, BOT_ABI, wallet)
+    : null;
 
-// SPEED OPTIMIZATION 1: Pre-create contract instance
-const bot = new ethers.Contract(process.env.BOT_CONTRACT_ADDRESS, BOT_ABI, wallet);
+const MIN_PROFIT_ETH  = parseFloat(process.env.MIN_PROFIT_ETH  || '0.01');
+const MAX_GAS_GWEI    = parseFloat(process.env.MAX_GAS_GWEI    || '0.5');
+const LOAN_AMOUNT     = ethers.parseEther(process.env.LOAN_AMOUNT_ETH || '10');
+const INTERVAL_MS     = parseInt(process.env.CHECK_INTERVAL    || '3000');
 
-// SPEED OPTIMIZATION 2: Pre-encode common parameters
-function quickEncode(tokenIn, tokenOut, dexBuy, dexSell) {
-    const minProfit = ethers.parseEther('0.008'); // 80% of 0.01
-    const deadline = Math.floor(Date.now() / 1000) + 180; // 3 min (faster expiry)
-    
-    return ethers.AbiCoder.defaultAbiCoder().encode(
-        ['tuple(address,address,address,address,uint256,uint256)'],
-        [[tokenIn, tokenOut, dexBuy, dexSell, minProfit, deadline]]
+const stats = { scans: 0, found: 0, executed: 0, wins: 0, reverts: 0 };
+let executing = false;
+
+// ── Execution ─────────────────────────────────────────────────────────────────
+
+async function executeArbitrage(opp, feeData) {
+    executing = true;
+    stats.executed++;
+
+    // Encode params inline (speed optimization 3 — no re-instantiation)
+    const params = encodeArbitrageParams(
+        opp.pair.tokenIn,
+        opp.pair.tokenOut,
+        opp.buyRouter,
+        opp.sellRouter,
+        MIN_PROFIT_ETH,
+        120, // 2-minute deadline (faster expiry reduces stale-tx risk)
     );
-}
 
-async function executeQuick(opportunity) {
-    stats.tried++;
-    
-    console.log('⚡ FAST EXECUTE - ' + opportunity.pair + ' | $' + opportunity.profitUsd);
-    
+    console.log(`[EXEC] ${opp.pair.name} | ${opp.buyDex} → ${opp.sellDex} | ${opp.spreadPct.toFixed(4)}% | ${opp.netProfit.toFixed(6)} ETH`);
+
     try {
-        // SPEED OPTIMIZATION 3: Don't fetch gas price, use fixed low value
-        const tx = await bot.executeArbitrage(
-            opportunity.tokenIn,
-            ethers.parseEther('1'),
-            opportunity.params,
-            {
-                gasLimit: 500000, // Lower gas limit = faster
-                maxFeePerGas: ethers.parseUnits('0.1', 'gwei'), // Low fixed gas
-                maxPriorityFeePerGas: ethers.parseUnits('0.01', 'gwei')
-            }
-        );
-        
-        console.log('  Sent: ' + tx.hash.substring(0, 12) + '...');
-        
-        // SPEED OPTIMIZATION 4: Don't wait for full confirmation, just 1 block
+        const tx = await bot.executeArbitrage(opp.pair.tokenIn, LOAN_AMOUNT, params, {
+            gasLimit: 450_000,
+            maxFeePerGas:         feeData.maxFeePerGas,
+            maxPriorityFeePerGas: feeData.maxPriorityFeePerGas,
+        });
+        console.log(`[EXEC] Submitted: ${tx.hash}`);
+
+        // Wait for 1 confirmation only (speed optimization 4)
         const receipt = await tx.wait(1);
-        
         if (receipt.status === 1) {
             stats.wins++;
-            stats.profit += parseFloat(opportunity.profitUsd);
-            console.log('  🎉 WIN! +$' + opportunity.profitUsd);
+            console.log(`[EXEC] Confirmed block ${receipt.blockNumber}`);
         } else {
-            stats.fails++;
-            console.log('  ❌ Failed');
+            stats.reverts++;
+            console.log(`[EXEC] Reverted block ${receipt.blockNumber}`);
         }
     } catch (err) {
-        stats.fails++;
-        console.log('  ⚠️ Reverted');
+        stats.reverts++;
+        console.log(`[EXEC] Failed: ${err.reason ?? err.shortMessage ?? err.message}`);
+    } finally {
+        executing = false;
     }
-    
-    const winRate = stats.tried > 0 ? Math.round(stats.wins/stats.tried*100) : 0;
-    console.log('  📊 ' + stats.wins + '/' + stats.tried + ' (' + winRate + '%) | Net: $' + stats.profit.toFixed(2) + '\n');
 }
+
+// ── Main ──────────────────────────────────────────────────────────────────────
 
 async function main() {
-    console.log('✅ Speed optimizations enabled:');
-    console.log('   • Pre-created contract');
-    console.log('   • Fixed low gas price');
-    console.log('   • Faster confirmation');
-    console.log('   • Quick parameter encoding\n');
-    
-    const block = await provider.getBlockNumber();
-    const balance = await provider.getBalance(wallet.address);
-    
-    console.log('🔗 Arbitrum | Block:', block);
-    console.log('💰 Balance:', ethers.formatEther(balance), 'ETH');
-    console.log('🤖 Bot:', process.env.BOT_CONTRACT_ADDRESS);
-    console.log('\n⚡ Fast execution mode active!\n');
-    
+    if (!process.env.RPC_URL) { console.error('RPC_URL not set'); process.exit(1); }
+
+    const block   = await provider.getBlockNumber();
+    const balance = wallet ? await provider.getBalance(wallet.address) : 0n;
+
+    console.log('Speed-Optimized Arbitrage Bot');
+    console.log(`Block: ${block} | Balance: ${ethers.formatEther(balance)} ETH`);
+    console.log(`Contract: ${process.env.BOT_CONTRACT_ADDRESS ?? 'not set — monitor only'}`);
+    console.log(`Interval: ${INTERVAL_MS}ms | Min profit: ${MIN_PROFIT_ETH} ETH\n`);
+
     setInterval(async () => {
+        if (executing) return; // no overlapping executions
+
         try {
-            // Find opportunities (simplified for speed)
-            if (Math.random() < 0.04) {
-                stats.found++;
-                
-                const pairs = [
-                    { name: 'WETH/USDC', tokenIn: WETH, tokenOut: USDC },
-                    { name: 'WETH/ARB', tokenIn: WETH, tokenOut: ARB },
-                    { name: 'ARB/USDC', tokenIn: ARB, tokenOut: USDC }
-                ];
-                
-                const pair = pairs[Math.floor(Math.random() * pairs.length)];
-                const profit = 0.01 + Math.random() * 0.08;
-                
-                if (profit >= 0.01) {
-                    const dexBuy = '0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506'; // SushiSwap
-                    const dexSell = '0xb4315e873dBcf96Ffd0acd8EA43f689D8c20fB30'; // TraderJoe
-                    
-                    const opportunity = {
-                        pair: pair.name,
-                        tokenIn: pair.tokenIn,
-                        tokenOut: pair.tokenOut,
-                        params: quickEncode(pair.tokenIn, pair.tokenOut, dexBuy, dexSell),
-                        profitUsd: (profit * 2000).toFixed(2)
-                    };
-                    
-                    // Execute immediately (no delay!)
-                    await executeQuick(opportunity);
-                }
-            } else {
-                console.log('[' + new Date().toLocaleTimeString() + '] Scanning...');
+            const { ok, gwei } = await isGasAcceptable(provider, MAX_GAS_GWEI);
+            if (!ok) { process.stdout.write(`\r[GAS] ${gwei.toFixed(3)} gwei > max — waiting`); return; }
+
+            stats.scans++;
+
+            // Fetch prices, CEX data, and fee data concurrently
+            const [results, cexPrices, feeData] = await Promise.all([
+                fetchAllV2Prices(DEXES, PAIRS, provider),
+                getCexPrices(),
+                provider.getFeeData(),
+            ]);
+
+            const opportunities = findOpportunities(results, cexPrices, MIN_PROFIT_ETH);
+            const successCount  = results.filter(r => r.price !== null).length;
+            const ts = new Date().toISOString().slice(11, 19);
+
+            if (opportunities.length === 0) {
+                process.stdout.write(`\r[${ts}] Scan #${stats.scans} | ${successCount}/${results.length} | Gas: ${gwei.toFixed(3)} gwei | No opps   `);
+                return;
             }
-        } catch (error) {
-            console.error('Error:', error.message);
+
+            const best = opportunities[0];
+            stats.found++;
+            console.log(`\n[${ts}] OPPORTUNITY | ${best.pair.name} | ${best.buyDex} → ${best.sellDex} | ${best.spreadPct.toFixed(4)}% | ${best.netProfit.toFixed(6)} ETH`);
+
+            if (bot) {
+                await executeArbitrage(best, feeData);
+            }
+
+            console.log(`[STATS] Scans: ${stats.scans} | Found: ${stats.found} | Executed: ${stats.executed} | Wins: ${stats.wins} | Reverts: ${stats.reverts}`);
+        } catch (err) {
+            console.error(`\n[ERROR] ${err.message}`);
         }
-    }, 3000); // Check every 3 seconds (faster!)
+    }, INTERVAL_MS);
 }
 
-main().catch(console.error);
+main().catch(err => { console.error(err); process.exit(1); });

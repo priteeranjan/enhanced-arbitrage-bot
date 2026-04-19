@@ -27,10 +27,11 @@ impl Config {
                 .unwrap_or_else(|_| "0.01".into())
                 .parse()
                 .context("Invalid MIN_PROFIT_ETH")?,
-            max_gas_gwei: std::env::var("MAX_GAS_PRICE_GWEI")
+            max_gas_gwei: std::env::var("MAX_GAS_GWEI")
+                .or_else(|_| std::env::var("MAX_GAS_PRICE_GWEI")) // backwards compat
                 .unwrap_or_else(|_| "0.5".into())
                 .parse()
-                .context("Invalid MAX_GAS_PRICE_GWEI")?,
+                .context("Invalid MAX_GAS_GWEI")?,
             loan_amount_eth: std::env::var("LOAN_AMOUNT_ETH")
                 .unwrap_or_else(|_| "1.0".into())
                 .parse()

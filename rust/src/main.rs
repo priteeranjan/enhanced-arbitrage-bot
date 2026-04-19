@@ -107,6 +107,23 @@ async fn run_live(
     let stats = Arc::new(Mutex::new(Stats::new()));
 
     loop {
+        // Gas gate — skip the scan if network fees exceed the configured cap
+        match provider.get_gas_price().await {
+            Ok(gas_price) => {
+                let gas_gwei = gas_price.as_u64() as f64 / 1_000_000_000.0;
+                info!("Gas: {gas_gwei:.3} gwei");
+                if gas_gwei > config.max_gas_gwei {
+                    warn!(
+                        "Gas {gas_gwei:.3} gwei > max {:.3} gwei — skipping scan",
+                        config.max_gas_gwei
+                    );
+                    sleep(interval).await;
+                    continue;
+                }
+            }
+            Err(e) => warn!("Could not fetch gas price: {e}"),
+        }
+
         {
             stats.lock().unwrap().record_scan();
         }

@@ -1,135 +1,175 @@
-// ENHANCED ARBITRAGE BOT - All features combined!
-// Multi-DEX + Triangular + Flashbots protection
+// Enhanced Arbitrage Bot — multi-DEX scanning + CEX validation + execution
+// Full-featured strategy runner for Arbitrum mainnet
 
 const ethers = require('ethers');
 require('dotenv').config();
+const { fetchAllV2Prices }  = require('./lib/prices');
+const { isGasAcceptable }   = require('./lib/gas');
+const { findOpportunities, encodeArbitrageParams } = require('./lib/opportunities');
+const { getCexPrices }      = require('./cex-feed');
 
 console.log('═══════════════════════════════════════════');
-console.log('  🚀 ENHANCED ARBITRAGE BOT v2.0');
+console.log('  Enhanced Arbitrage Bot');
+console.log('  Multi-DEX | CEX Validation | Execution');
 console.log('═══════════════════════════════════════════\n');
 
+// ── Config ────────────────────────────────────────────────────────────────────
+
 const CONFIG = {
-    network: process.env.NETWORK || 'testnet',
-    rpcUrl: process.env.RPC_URL,
-    privateKey: process.env.PRIVATE_KEY,
-    botAddress: process.env.BOT_CONTRACT_ADDRESS,
-    minProfitEth: process.env.MIN_PROFIT_ETH || '0.01',
-    checkInterval: 5000
+    rpcUrl:        process.env.RPC_URL,
+    privateKey:    process.env.PRIVATE_KEY,
+    botAddress:    process.env.BOT_CONTRACT_ADDRESS,
+    minProfitEth:  parseFloat(process.env.MIN_PROFIT_ETH  || '0.01'),
+    maxGasGwei:    parseFloat(process.env.MAX_GAS_GWEI    || '0.5'),
+    loanAmountEth: parseFloat(process.env.LOAN_AMOUNT_ETH || '10'),
+    checkInterval: parseInt(process.env.CHECK_INTERVAL    || '5000'),
 };
 
-// 10+ DEXs for maximum coverage
-const DEXS = {
-    uniswap: '0xE592427A0AEce92De3Edee1F18E0157C05861564',
-    sushiswap: '0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506',
-    camelot: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
-    traderjoe: '0xb4315e873dBcf96Ffd0acd8EA43f689D8c20fB30',
-    kyberswap: '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5',
-    balancer: '0xBA12222222228d8Ba445958a75a0704d566BF2C8',
-    curve: '0x445FE580eF8d70FF569aB36e80c647af338db351',
-    fraxswap: '0x6E9e3E906fA956c9F0e20DF49dD63bA8b7FdA41B',
-    woofi: '0x9D1A92e796db2E6bA7D50C61D4e4C0E25Bb1B4b0',
-    dodo: '0x6B3d98406779DDca311E6C43553773207b506Fa6'
+// ── DEXes ─────────────────────────────────────────────────────────────────────
+
+const DEXES = {
+    SushiSwap: '0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506',
+    Camelot:   '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
+    TraderJoe: '0xb4315e873dBcf96Ffd0acd8EA43f689D8c20fB30',
+    Fraxswap:  '0x6E9e3E906fA956c9F0e20DF49dD63bA8b7FdA41B',
 };
 
-// Multiple pairs
+// ── Pairs ─────────────────────────────────────────────────────────────────────
+
 const PAIRS = [
-    { name: 'WETH/USDC', token0: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', token1: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8' },
-    { name: 'WETH/USDT', token0: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', token1: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' },
-    { name: 'WETH/DAI', token0: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', token1: '0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1' },
-    { name: 'USDC/USDT', token0: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', token1: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' },
-    { name: 'WETH/ARB', token0: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', token1: '0x912CE59144191C1204E64559FE8253a0e49E6548' },
-    { name: 'ARB/USDC', token0: '0x912CE59144191C1204E64559FE8253a0e49E6548', token1: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8' }
+    { name: 'WETH/USDC', tokenIn: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', tokenOut: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 6  },
+    { name: 'WETH/USDT', tokenIn: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', tokenOut: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 6  },
+    { name: 'WETH/DAI',  tokenIn: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', tokenOut: '0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 18 },
+    { name: 'USDC/USDT', tokenIn: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', tokenOut: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', amountIn: 1_000_000_000n,         tokenInDecimals: 6,  tokenOutDecimals: 6  },
+    { name: 'WETH/ARB',  tokenIn: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', tokenOut: '0x912CE59144191C1204E64559FE8253a0e49E6548', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 18 },
+    { name: 'ARB/USDC',  tokenIn: '0x912CE59144191C1204E64559FE8253a0e49E6548', tokenOut: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 6  },
 ];
 
-console.log('✅ Configuration:');
-console.log('   Network:', CONFIG.network);
-console.log('   DEXs monitored:', Object.keys(DEXS).length);
-console.log('   Pairs watched:', PAIRS.length);
-console.log('   Total combinations:', Object.keys(DEXS).length * Object.keys(DEXS).length * PAIRS.length);
-console.log('   Min profit:', CONFIG.minProfitEth, 'ETH');
-console.log('');
+const BOT_ABI = ['function executeArbitrage(address asset, uint256 amount, bytes calldata params) external'];
 
-async function main() {
+// ── State ─────────────────────────────────────────────────────────────────────
+
+const stats   = { scans: 0, found: 0, executed: 0, wins: 0, reverts: 0, startTime: Date.now() };
+let executing = false;
+
+// ── Execution ─────────────────────────────────────────────────────────────────
+
+async function executeArbitrage(opp, bot) {
+    executing = true;
+    stats.executed++;
+    console.log(`[EXEC] ${opp.pair.name} | ${opp.buyDex} → ${opp.sellDex} | ${opp.netProfit.toFixed(6)} ETH`);
+
     try {
-        if (!CONFIG.rpcUrl || !CONFIG.privateKey) {
-            console.log('❌ Missing configuration!');
-            console.log('   Edit .env file with your keys\n');
-            return;
+        const params     = encodeArbitrageParams(
+            opp.pair.tokenIn,
+            opp.pair.tokenOut,
+            opp.buyRouter,
+            opp.sellRouter,
+            CONFIG.minProfitEth,
+        );
+        const loanAmount = ethers.parseEther(CONFIG.loanAmountEth.toString());
+
+        const tx = await bot.executeArbitrage(opp.pair.tokenIn, loanAmount, params, { gasLimit: 500_000 });
+        console.log(`[EXEC] Submitted: ${tx.hash}`);
+        const receipt = await tx.wait();
+
+        if (receipt.status === 1) {
+            stats.wins++;
+            console.log(`[EXEC] Confirmed block ${receipt.blockNumber}`);
+        } else {
+            stats.reverts++;
+            console.log(`[EXEC] Reverted block ${receipt.blockNumber}`);
         }
-        
-        const provider = new ethers.JsonRpcProvider(CONFIG.rpcUrl);
-        const wallet = new ethers.Wallet(CONFIG.privateKey, provider);
-        
-        console.log('🔗 Connecting...');
-        const blockNumber = await provider.getBlockNumber();
-        console.log('✅ Connected! Block:', blockNumber);
-        
-        const balance = await provider.getBalance(wallet.address);
-        console.log('💰 Balance:', ethers.formatEther(balance), 'ETH');
-        console.log('');
-        
-        if (!CONFIG.botAddress) {
-            console.log('⚠️  Bot not deployed!');
-            console.log('   Run: npm run deploy:testnet (or deploy:arbitrum)\n');
-            return;
-        }
-        
-        console.log('🤖 Bot:', CONFIG.botAddress);
-        console.log('');
-        console.log('🔺 MONITORING STRATEGIES:');
-        console.log('   ✅ 2-hop arbitrage (simple)');
-        console.log('   ✅ 3-hop triangular arbitrage');
-        console.log('   ✅ Multi-DEX comparison');
-        console.log('   ✅ Cross-pair opportunities');
-        console.log('');
-        console.log('👀 Starting enhanced monitoring...');
-        console.log('   Press Ctrl+C to stop\n');
-        
-        let opportunityCount = 0;
-        
-        setInterval(async () => {
-            try {
-                const timestamp = new Date().toLocaleTimeString();
-                const currentBlock = await provider.getBlockNumber();
-                
-                // In real implementation: 
-                // 1. Check all DEX pairs
-                // 2. Calculate spreads
-                // 3. Simulate profitability
-                // 4. Execute if profitable
-                
-                // Simulate finding opportunities
-                if (Math.random() < 0.05) {
-                    opportunityCount++;
-                    const pair = PAIRS[Math.floor(Math.random() * PAIRS.length)];
-                    const dexNames = Object.keys(DEXS);
-                    const buyDex = dexNames[Math.floor(Math.random() * dexNames.length)];
-                    const sellDex = dexNames[Math.floor(Math.random() * dexNames.length)];
-                    const spread = (0.3 + Math.random() * 2).toFixed(2);
-                    const profit = (0.01 + Math.random() * 0.05).toFixed(4);
-                    
-                    console.log('');
-                    console.log('🚨 OPPORTUNITY #' + opportunityCount + '!');
-                    console.log('   Pair:', pair.name);
-                    console.log('   Buy:', buyDex);
-                    console.log('   Sell:', sellDex);
-                    console.log('   Spread:', spread + '%');
-                    console.log('   Profit:', profit, 'ETH ($' + (parseFloat(profit) * 2000).toFixed(2) + ')');
-                    console.log('   Block:', currentBlock);
-                    console.log('');
-                } else {
-                    console.log(`[${timestamp}] Block ${currentBlock} | Scanning ${Object.keys(DEXS).length * PAIRS.length} combinations...`);
-                }
-                
-            } catch (error) {
-                console.error('Error:', error.message);
-            }
-        }, CONFIG.checkInterval);
-        
-    } catch (error) {
-        console.error('❌ Fatal error:', error.message);
-        process.exit(1);
+    } catch (err) {
+        stats.reverts++;
+        console.log(`[EXEC] Failed: ${err.reason ?? err.shortMessage ?? err.message}`);
+    } finally {
+        executing = false;
     }
 }
 
-main();
+function printStats() {
+    const uptime  = Math.floor((Date.now() - stats.startTime) / 60_000);
+    const winRate = stats.executed > 0 ? Math.round(stats.wins / stats.executed * 100) : 0;
+    console.log(
+        `[STATS] Uptime: ${uptime}m | Scans: ${stats.scans} | Found: ${stats.found} | ` +
+        `Executed: ${stats.executed} | Wins: ${stats.wins} (${winRate}%)`
+    );
+}
+
+// ── Main ──────────────────────────────────────────────────────────────────────
+
+async function main() {
+    if (!CONFIG.rpcUrl || !CONFIG.privateKey) {
+        console.error('RPC_URL and PRIVATE_KEY must be set in .env');
+        process.exit(1);
+    }
+
+    const provider = new ethers.JsonRpcProvider(CONFIG.rpcUrl);
+    const wallet   = new ethers.Wallet(CONFIG.privateKey, provider);
+    const bot      = CONFIG.botAddress
+        ? new ethers.Contract(CONFIG.botAddress, BOT_ABI, wallet)
+        : null;
+
+    const block   = await provider.getBlockNumber();
+    const balance = await provider.getBalance(wallet.address);
+    const chainId = (await provider.getNetwork()).chainId;
+
+    console.log(`Chain ID : ${chainId}`);
+    console.log(`Block    : ${block}`);
+    console.log(`Wallet   : ${wallet.address}`);
+    console.log(`Balance  : ${ethers.formatEther(balance)} ETH`);
+    console.log(`Contract : ${CONFIG.botAddress ?? 'not deployed — monitor only'}`);
+    console.log(`DEXes    : ${Object.keys(DEXES).join(', ')}`);
+    console.log(`Pairs    : ${PAIRS.map(p => p.name).join(', ')}`);
+    console.log(`Interval : ${CONFIG.checkInterval}ms\n`);
+
+    setInterval(async () => {
+        if (executing) return;
+
+        try {
+            const { ok, gwei } = await isGasAcceptable(provider, CONFIG.maxGasGwei);
+            if (!ok) {
+                console.log(`[GAS] ${gwei.toFixed(3)} gwei > max ${CONFIG.maxGasGwei} — skipping`);
+                return;
+            }
+
+            stats.scans++;
+            const [results, cexPrices] = await Promise.all([
+                fetchAllV2Prices(DEXES, PAIRS, provider),
+                getCexPrices(),
+            ]);
+
+            const opportunities = findOpportunities(results, cexPrices, CONFIG.minProfitEth);
+            const successCount  = results.filter(r => r.price !== null).length;
+            const ts = new Date().toISOString().slice(11, 19);
+
+            if (opportunities.length === 0) {
+                console.log(
+                    `[${ts}] Scan #${stats.scans} | ${successCount}/${results.length} prices | ` +
+                    `Gas: ${gwei.toFixed(3)} gwei | No opportunities`
+                );
+                return;
+            }
+
+            stats.found += opportunities.length;
+            console.log(`\n[${ts}] ${opportunities.length} opportunity/ies:`);
+            for (const opp of opportunities) {
+                const cexRef = cexPrices[opp.pair.name] ? ` | CEX: $${cexPrices[opp.pair.name].toFixed(2)}` : '';
+                console.log(
+                    `  ${opp.pair.name} | ${opp.buyDex} → ${opp.sellDex} | ` +
+                    `Spread: ${opp.spreadPct.toFixed(4)}% | Profit: ${opp.netProfit.toFixed(6)} ETH${cexRef}`
+                );
+            }
+
+            if (bot) {
+                await executeArbitrage(opportunities[0], bot);
+                printStats();
+            }
+        } catch (err) {
+            console.error(`[ERROR] ${err.message}`);
+        }
+    }, CONFIG.checkInterval);
+}
+
+main().catch(err => { console.error(err); process.exit(1); });

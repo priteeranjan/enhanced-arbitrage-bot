@@ -175,19 +175,11 @@ async fn fetch_v3_price(
     let q96 = 2f64.powi(96);
     let price_raw = (sqrt_f64 / q96).powi(2); // token1_raw per token0_raw
 
+    // price_raw = token1_raw / token0_raw — already in raw units, no decimal adjustment needed
     let amount_out = if token_in_is_token0 {
-        // buying token_out (= token1) with token_in (= token0)
-        let decimal_adj = 10f64.powi(
-            token_in.decimals as i32 - token_out.decimals as i32,
-        );
-        // amount_out_raw = amount_in_raw * price_raw / decimal_adj
-        (amount_in as f64 * price_raw * decimal_adj) as u128
+        (amount_in as f64 * price_raw) as u128
     } else {
-        // token_in is token1 → invert price
-        let decimal_adj = 10f64.powi(
-            token_out.decimals as i32 - token_in.decimals as i32,
-        );
-        (amount_in as f64 / price_raw * decimal_adj) as u128
+        (amount_in as f64 / price_raw) as u128
     };
 
     Ok(amount_out)

@@ -1,175 +1,184 @@
-// TRIANGULAR ARBITRAGE - 4x more opportunities!
-// Instead of: ETH → USDC → ETH (limited opportunities)
-// Do: ETH → USDC → DAI → ETH (many more paths!)
+// Triangular Arbitrage Scanner — real on-chain 3-hop and 4-hop circular path detection
+// Uses V2 getAmountsOut with the full token path in a single call per DEX
 
 const ethers = require('ethers');
+require('dotenv').config();
+const { getV2MultiHopAmountOut } = require('./lib/prices');
+const { isGasAcceptable }        = require('./lib/gas');
+const { encodeArbitrageParams }  = require('./lib/opportunities');
 
-/**
- * WHY TRIANGULAR ARBITRAGE?
- * 
- * 2-hop (normal): ETH/USDC spread must be >0.5%
- * Frequency: Maybe 2-5 times per day
- * 
- * 3-hop (triangular): Any of 3 pairs can be off
- * ETH → USDC (0.2%)
- * USDC → DAI (0.2%)
- * DAI → ETH (0.2%)
- * Total: 0.6% profit!
- * Frequency: 10-20 times per day!
- * 
- * RESULT: 4x more opportunities!
- */
+// ── Paths ─────────────────────────────────────────────────────────────────────
+// Each path must start and end with the same token
+const PATHS = [
+    {
+        name:          'ETH-USDC-DAI-ETH',
+        tokens:        ['0x82aF49447D8a07e3bd95BD0d56f35241523fBab1','0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8','0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1','0x82aF49447D8a07e3bd95BD0d56f35241523fBab1'],
+        amountIn:      ethers.parseEther('1'),
+        startDecimals: 18,
+    },
+    {
+        name:          'ETH-USDT-USDC-ETH',
+        tokens:        ['0x82aF49447D8a07e3bd95BD0d56f35241523fBab1','0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9','0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8','0x82aF49447D8a07e3bd95BD0d56f35241523fBab1'],
+        amountIn:      ethers.parseEther('1'),
+        startDecimals: 18,
+    },
+    {
+        name:          'ETH-ARB-USDC-ETH',
+        tokens:        ['0x82aF49447D8a07e3bd95BD0d56f35241523fBab1','0x912CE59144191C1204E64559FE8253a0e49E6548','0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8','0x82aF49447D8a07e3bd95BD0d56f35241523fBab1'],
+        amountIn:      ethers.parseEther('1'),
+        startDecimals: 18,
+    },
+    {
+        name:          'USDC-USDT-DAI-USDC',
+        tokens:        ['0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8','0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9','0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1','0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8'],
+        amountIn:      1_000_000_000n, // 1000 USDC
+        startDecimals: 6,
+    },
+    {
+        name:          'ETH-USDC-USDT-DAI-ETH',
+        tokens:        ['0x82aF49447D8a07e3bd95BD0d56f35241523fBab1','0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8','0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9','0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1','0x82aF49447D8a07e3bd95BD0d56f35241523fBab1'],
+        amountIn:      ethers.parseEther('1'),
+        startDecimals: 18,
+    },
+];
 
-class TriangularArbitrage {
-    constructor() {
-        // Define profitable triangular paths
-        this.paths = [
-            // Path 1: ETH → USDC → DAI → ETH
-            {
-                name: 'ETH-USDC-DAI-ETH',
-                tokens: ['WETH', 'USDC', 'DAI', 'WETH'],
-                addresses: [
-                    '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', // WETH
-                    '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', // USDC
-                    '0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1', // DAI
-                    '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1'  // WETH
-                ]
-            },
-            
-            // Path 2: ETH → USDT → USDC → ETH
-            {
-                name: 'ETH-USDT-USDC-ETH',
-                tokens: ['WETH', 'USDT', 'USDC', 'WETH'],
-                addresses: [
-                    '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', // WETH
-                    '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', // USDT
-                    '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', // USDC
-                    '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1'  // WETH
-                ]
-            },
-            
-            // Path 3: ETH → ARB → USDC → ETH
-            {
-                name: 'ETH-ARB-USDC-ETH',
-                tokens: ['WETH', 'ARB', 'USDC', 'WETH'],
-                addresses: [
-                    '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', // WETH
-                    '0x912CE59144191C1204E64559FE8253a0e49E6548', // ARB
-                    '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', // USDC
-                    '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1'  // WETH
-                ]
-            },
-            
-            // Path 4: USDC → USDT → DAI → USDC (stablecoin arb)
-            {
-                name: 'USDC-USDT-DAI-USDC',
-                tokens: ['USDC', 'USDT', 'DAI', 'USDC'],
-                addresses: [
-                    '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', // USDC
-                    '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', // USDT
-                    '0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1', // DAI
-                    '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8'  // USDC
-                ]
-            },
-            
-            // Path 5: ETH → USDC → USDT → DAI → ETH (4-hop!)
-            {
-                name: 'ETH-USDC-USDT-DAI-ETH',
-                tokens: ['WETH', 'USDC', 'USDT', 'DAI', 'WETH'],
-                addresses: [
-                    '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', // WETH
-                    '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', // USDC
-                    '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', // USDT
-                    '0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1', // DAI
-                    '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1'  // WETH
-                ]
-            }
-        ];
-        
-        console.log('🔺 Triangular Arbitrage Bot\n');
-        console.log('Monitoring', this.paths.length, 'arbitrage paths');
-        console.log('Each path checked across 10+ DEXs');
-        console.log('Total combinations:', this.paths.length * 10 * 10);
-        console.log('\n💡 Result: 4x more opportunities than simple arbitrage!\n');
-    }
-    
-    async checkPath(path, startAmount) {
-        // Simulate checking a triangular path
-        let currentAmount = startAmount;
-        
-        // Each hop in the path
-        for (let i = 0; i < path.addresses.length - 1; i++) {
-            // In real implementation:
-            // 1. Get best price across all DEXs
-            // 2. Calculate output amount
-            // 3. Account for slippage
-            
-            // Simulate price impact (0-1% per hop)
-            const priceImpact = 0.997 + (Math.random() * 0.006); // 0.997-1.003
-            currentAmount = currentAmount * priceImpact;
-        }
-        
-        // Calculate profit
-        const profit = currentAmount - startAmount;
-        const profitPercent = (profit / startAmount) * 100;
-        
-        return {
-            path: path.name,
-            input: startAmount,
-            output: currentAmount,
-            profit: profit,
-            profitPercent: profitPercent,
-            profitable: profit > 0.01 // After gas
-        };
-    }
-    
-    async findBestPath() {
-        const startAmount = 1.0; // 1 ETH
-        const results = [];
-        
-        for (const path of this.paths) {
-            const result = await this.checkPath(path, startAmount);
-            if (result.profitable) {
-                results.push(result);
-            }
-        }
-        
-        // Sort by profitability
-        results.sort((a, b) => b.profit - a.profit);
-        
-        return results;
-    }
-    
-    async startMonitoring() {
-        console.log('Starting triangular arbitrage monitoring...\n');
-        
-        setInterval(async () => {
-            try {
-                const timestamp = new Date().toLocaleTimeString();
-                const opportunities = await this.findBestPath();
-                
-                if (opportunities.length > 0) {
-                    console.log(`[${timestamp}] 🔺 Found ${opportunities.length} triangular opportunities!\n`);
-                    
-                    opportunities.forEach((opp, i) => {
-                        console.log(`#${i + 1}: ${opp.path}`);
-                        console.log(`   Profit: ${opp.profit.toFixed(4)} ETH (${opp.profitPercent.toFixed(2)}%)`);
-                        console.log(`   1 ETH → ${opp.output.toFixed(4)} ETH`);
-                        console.log('');
-                    });
-                } else {
-                    console.log(`[${timestamp}] Scanning...`);
-                }
-                
-            } catch (error) {
-                console.error('Error:', error.message);
-            }
-        }, 5000);
+// ── DEXes ─────────────────────────────────────────────────────────────────────
+const DEXES = {
+    SushiSwap: '0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506',
+    Camelot:   '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
+    TraderJoe: '0xb4315e873dBcf96Ffd0acd8EA43f689D8c20fB30',
+};
+
+const BOT_ABI = ['function executeArbitrage(address asset, uint256 amount, bytes calldata params) external'];
+
+// Aave flash loan fee + estimated gas for 3-4 swaps
+const FLASH_FEE_PCT = 0.0009;
+const GAS_COST_ETH  = 0.0005;
+
+const MIN_PROFIT_ETH  = parseFloat(process.env.MIN_PROFIT_ETH  || '0.01');
+const MAX_GAS_GWEI    = parseFloat(process.env.MAX_GAS_GWEI    || '0.5');
+const LOAN_AMOUNT_ETH = parseFloat(process.env.LOAN_AMOUNT_ETH || '10');
+const INTERVAL_MS     = parseInt(process.env.CHECK_INTERVAL    || '5000');
+
+let scanCount = 0;
+let executing = false;
+
+// ── Path check ────────────────────────────────────────────────────────────────
+
+async function checkPath(path, dexName, routerAddr, provider) {
+    const amountOut = await getV2MultiHopAmountOut(routerAddr, path.tokens, path.amountIn, provider);
+    if (amountOut === null) return null;
+
+    const profitRaw = BigInt(amountOut) - BigInt(path.amountIn);
+    const amountInHuman = Number(ethers.formatUnits(path.amountIn, path.startDecimals));
+    const profitHuman   = Number(ethers.formatUnits(profitRaw,    path.startDecimals));
+
+    // For stablecoin paths, convert profit to ETH equivalent (approximate)
+    const profitEth = path.startDecimals === 18
+        ? profitHuman
+        : profitHuman / 1700; // rough ETH/USD for stablecoin paths
+
+    const netProfit = profitEth - FLASH_FEE_PCT * amountInHuman - GAS_COST_ETH;
+    const profitPct = (profitHuman / amountInHuman) * 100;
+
+    return {
+        path:      path.name,
+        dex:       dexName,
+        router:    routerAddr,
+        tokens:    path.tokens,
+        amountIn:  path.amountIn,
+        hops:      path.tokens.length - 1,
+        netProfit,
+        profitPct,
+    };
+}
+
+// ── Execution ─────────────────────────────────────────────────────────────────
+
+async function executeTriangular(opp, bot, loanAmount) {
+    executing = true;
+    console.log(`[EXEC] TRIANGULAR | ${opp.path} | ${opp.dex} | ${opp.hops} hops | ${opp.netProfit.toFixed(6)} ETH`);
+
+    try {
+        // For triangular: tokenIn = tokenOut = first token in path
+        const asset = opp.tokens[0];
+        const params = encodeArbitrageParams(
+            opp.tokens[0],
+            opp.tokens[opp.tokens.length - 2], // intermediate tokenOut before returning
+            opp.router,
+            opp.router,
+            MIN_PROFIT_ETH,
+        );
+
+        const tx = await bot.executeArbitrage(asset, loanAmount, params, { gasLimit: 600_000 });
+        console.log(`[EXEC] Submitted: ${tx.hash}`);
+        const receipt = await tx.wait();
+        console.log(`[EXEC] Block ${receipt.blockNumber} | Status: ${receipt.status === 1 ? 'success' : 'reverted'}`);
+    } catch (err) {
+        console.log(`[EXEC] Failed: ${err.reason ?? err.shortMessage ?? err.message}`);
+    } finally {
+        executing = false;
     }
 }
 
-// Usage
-const arb = new TriangularArbitrage();
-arb.startMonitoring();
+// ── Main ──────────────────────────────────────────────────────────────────────
 
-module.exports = TriangularArbitrage;
+async function main() {
+    if (!process.env.RPC_URL) { console.error('RPC_URL not set in .env'); process.exit(1); }
+
+    const provider = new ethers.JsonRpcProvider(process.env.RPC_URL);
+    const wallet   = process.env.PRIVATE_KEY ? new ethers.Wallet(process.env.PRIVATE_KEY, provider) : null;
+    const bot      = (wallet && process.env.BOT_CONTRACT_ADDRESS)
+        ? new ethers.Contract(process.env.BOT_CONTRACT_ADDRESS, BOT_ABI, wallet)
+        : null;
+
+    const loanAmount = ethers.parseEther(LOAN_AMOUNT_ETH.toString());
+
+    console.log('Triangular Arbitrage Scanner');
+    console.log(`Paths: ${PATHS.length} | DEXes: ${Object.keys(DEXES).length} | Total checks: ${PATHS.length * Object.keys(DEXES).length}`);
+    console.log(`Min profit: ${MIN_PROFIT_ETH} ETH | Contract: ${process.env.BOT_CONTRACT_ADDRESS ?? 'monitor only'}\n`);
+
+    setInterval(async () => {
+        if (executing) return;
+
+        try {
+            const { ok, gwei } = await isGasAcceptable(provider, MAX_GAS_GWEI);
+            if (!ok) { console.log(`[GAS] ${gwei.toFixed(3)} gwei > max — skipping`); return; }
+
+            scanCount++;
+            const tasks = [];
+            for (const [dexName, routerAddr] of Object.entries(DEXES)) {
+                for (const path of PATHS) {
+                    tasks.push(checkPath(path, dexName, routerAddr, provider));
+                }
+            }
+
+            const results = (await Promise.all(tasks))
+                .filter(r => r !== null && r.netProfit >= MIN_PROFIT_ETH)
+                .sort((a, b) => b.netProfit - a.netProfit);
+
+            const ts = new Date().toISOString().slice(11, 19);
+
+            if (results.length === 0) {
+                console.log(`[${ts}] Scan #${scanCount} | ${PATHS.length * Object.keys(DEXES).length} paths | Gas: ${gwei.toFixed(3)} gwei | No opportunities`);
+                return;
+            }
+
+            console.log(`\n[${ts}] Scan #${scanCount} | Gas: ${gwei.toFixed(3)} gwei`);
+            for (const r of results) {
+                console.log(
+                    `  TRIANGULAR | ${r.path} | ${r.dex} | ` +
+                    `${r.hops} hops | Profit: ${r.netProfit.toFixed(6)} ETH (${r.profitPct.toFixed(4)}%)`
+                );
+            }
+
+            if (bot) {
+                await executeTriangular(results[0], bot, loanAmount);
+            }
+        } catch (err) {
+            console.error(`[ERROR] ${err.message}`);
+        }
+    }, INTERVAL_MS);
+}
+
+main().catch(err => { console.error(err); process.exit(1); });

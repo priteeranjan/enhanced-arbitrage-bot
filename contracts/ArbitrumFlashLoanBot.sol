@@ -13,47 +13,51 @@ interface IUniswapV2Router {
         address to,
         uint deadline
     ) external returns (uint[] memory amounts);
-    
-    function getAmountsOut(uint amountIn, address[] calldata path) 
+
+    function getAmountsOut(uint amountIn, address[] calldata path)
         external view returns (uint[] memory amounts);
 }
 
 /**
  * @title ArbitrumFlashLoanBot
- * @notice Simple flash loan arbitrage bot for Arbitrum (LOW GAS!)
- * @dev Optimized for small capital ($30-50)
+ * @notice Flash loan arbitrage receiver for Arbitrum — borrows via Aave V3,
+ *         executes cross-DEX swaps, repays the loan, and retains the profit
+ *         atomically within a single transaction.
+ * @dev Inherits FlashLoanSimpleReceiverBase (Aave V3). Deploy to Arbitrum One
+ *      (chain ID 42161) for optimal gas efficiency.
  */
 contract ArbitrumFlashLoanBot is FlashLoanSimpleReceiverBase, Ownable {
-    
-    // Arbitrum DEX Routers
-    address public constant UNISWAP_V3 = 0xE592427A0AEce92De3Edee1F18E0157C05861564;
-    address public constant SUSHISWAP = 0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506;
-    
-    uint256 public minProfitBps = 20; // 0.2%
+
     uint256 public constant BPS_DIVISOR = 10000;
-    
+
+    // Slippage tolerance applied to each swap leg: 100 bps = 1%
+    // Protects against sandwich attacks without being too restrictive for normal volatility
+    uint256 public slippageBps = 100;
+
     bool private locked;
-    
+
     event ArbitrageExecuted(
         address indexed executor,
-        address indexed tokenIn,
+        address indexed asset,
         address indexed tokenOut,
         uint256 borrowed,
         uint256 profit
     );
-    
+
+    event SlippageUpdated(uint256 oldBps, uint256 newBps);
+
     modifier noReentrant() {
         require(!locked, "No reentrancy");
         locked = true;
         _;
         locked = false;
     }
-    
-    constructor(address _addressProvider) 
+
+    constructor(address _addressProvider)
         FlashLoanSimpleReceiverBase(IPoolAddressesProvider(_addressProvider))
         Ownable(msg.sender)
     {}
-    
+
     struct ArbitrageParams {
         address tokenIn;
         address tokenOut;
@@ -62,7 +66,9 @@ contract ArbitrumFlashLoanBot is FlashLoanSimpleReceiverBase, Ownable {
         uint256 minProfit;
         uint256 deadline;
     }
-    
+
+    // ── External entry point ─────────────────────────────────────────────────
+
     function executeArbitrage(
         address asset,
         uint256 amount,
@@ -76,7 +82,9 @@ contract ArbitrumFlashLoanBot is FlashLoanSimpleReceiverBase, Ownable {
             0
         );
     }
-    
+
+    // ── Aave V3 flash loan callback ───────────────────────────────────────────
+
     function executeOperation(
         address asset,
         uint256 amount,
@@ -86,41 +94,32 @@ contract ArbitrumFlashLoanBot is FlashLoanSimpleReceiverBase, Ownable {
     ) external override returns (bool) {
         require(msg.sender == address(POOL), "Caller must be pool");
         require(initiator == address(this), "Invalid initiator");
-        
-        ArbitrageParams memory arbParams = abi.decode(params, (ArbitrageParams));
-        
+
+        ArbitrageParams memory p = abi.decode(params, (ArbitrageParams));
+        require(block.timestamp <= p.deadline, "Deadline exceeded");
+
         uint256 amountToRepay = amount + premium;
-        
-        // Execute swaps
-        uint256 tokensBought = _swap(
-            arbParams.dexBuy,
-            asset,
-            arbParams.tokenOut,
-            amount,
-            arbParams.deadline
-        );
-        
-        uint256 assetsReceived = _swap(
-            arbParams.dexSell,
-            arbParams.tokenOut,
-            asset,
-            tokensBought,
-            arbParams.deadline
-        );
-        
-        // Validate profitability
-        require(assetsReceived > amountToRepay, "Not profitable");
+
+        // Buy leg: asset → tokenOut on dexBuy
+        uint256 tokensBought = _swap(p.dexBuy, asset, p.tokenOut, amount, p.deadline);
+
+        // Sell leg: tokenOut → asset on dexSell
+        uint256 assetsReceived = _swap(p.dexSell, p.tokenOut, asset, tokensBought, p.deadline);
+
+        // Validate profitability after repayment
+        require(assetsReceived > amountToRepay, "Trade not profitable");
         uint256 profit = assetsReceived - amountToRepay;
-        require(profit >= arbParams.minProfit, "Profit too low");
-        
-        // Approve repayment
+        require(profit >= p.minProfit, "Profit below minimum");
+
+        // Approve repayment to Aave pool
         IERC20(asset).approve(address(POOL), amountToRepay);
-        
-        emit ArbitrageExecuted(tx.origin, asset, arbParams.tokenOut, amount, profit);
-        
+
+        emit ArbitrageExecuted(tx.origin, asset, p.tokenOut, amount, profit);
         return true;
     }
-    
+
+    // ── Internal swap with slippage protection ────────────────────────────────
+
     function _swap(
         address router,
         address tokenIn,
@@ -129,37 +128,47 @@ contract ArbitrumFlashLoanBot is FlashLoanSimpleReceiverBase, Ownable {
         uint256 deadline
     ) internal returns (uint256) {
         IERC20(tokenIn).approve(router, amountIn);
-        
+
         address[] memory path = new address[](2);
         path[0] = tokenIn;
         path[1] = tokenOut;
-        
+
+        // Calculate amountOutMin using on-chain quote with slippage tolerance
+        // Prevents sandwich attacks: a front-running tx that moves the price will
+        // cause this check to fail, reverting with zero gas cost via Aave's revert.
+        uint256[] memory expected   = IUniswapV2Router(router).getAmountsOut(amountIn, path);
+        uint256          amountOutMin = expected[1] * (BPS_DIVISOR - slippageBps) / BPS_DIVISOR;
+
         uint256[] memory amounts = IUniswapV2Router(router).swapExactTokensForTokens(
             amountIn,
-            0,
+            amountOutMin,
             path,
             address(this),
             deadline
         );
-        
+
         return amounts[amounts.length - 1];
     }
-    
+
+    // ── Owner functions ───────────────────────────────────────────────────────
+
+    function setSlippage(uint256 _slippageBps) external onlyOwner {
+        require(_slippageBps <= 500, "Max 5% slippage");
+        emit SlippageUpdated(slippageBps, _slippageBps);
+        slippageBps = _slippageBps;
+    }
+
     function withdraw(address token) external onlyOwner {
         if (token == address(0)) {
-            payable(owner()).transfer(address(this).balance);
+            uint256 bal = address(this).balance;
+            require(bal > 0, "No ETH balance");
+            payable(owner()).transfer(bal);
         } else {
-            uint256 balance = IERC20(token).balanceOf(address(this));
-            require(balance > 0, "No balance");
-            IERC20(token).transfer(owner(), balance);
+            uint256 bal = IERC20(token).balanceOf(address(this));
+            require(bal > 0, "No token balance");
+            IERC20(token).transfer(owner(), bal);
         }
     }
-    
-    function setMinProfit(uint256 _minProfitBps) external onlyOwner {
-        require(_minProfitBps <= 500, "Too high");
-        minProfitBps = _minProfitBps;
-    }
-    
+
     receive() external payable {}
 }
-

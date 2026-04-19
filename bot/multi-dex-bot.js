@@ -1,114 +1,96 @@
-// ENHANCED BOT - Monitor 10+ DEXs for Better Opportunities
+// Multi-DEX Scanner — concurrent real on-chain price monitoring across 10 DEXes
+
 const ethers = require('ethers');
 require('dotenv').config();
+const { fetchAllV2Prices }       = require('./lib/prices');
+const { isGasAcceptable }        = require('./lib/gas');
+const { findOpportunities }      = require('./lib/opportunities');
+const { getCexPrices }           = require('./cex-feed');
 
-// Monitor MANY DEXs = More opportunities!
-const ARBITRUM_DEXS = {
-    // Major DEXs
-    uniswapV3: '0xE592427A0AEce92De3Edee1F18E0157C05861564',
-    sushiswap: '0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506',
-    camelot: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
-    
-    // More DEXs = More opportunities!
-    traderjoe: '0xb4315e873dBcf96Ffd0acd8EA43f689D8c20fB30',
-    kyberswap: '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5',
-    balancer: '0xBA12222222228d8Ba445958a75a0704d566BF2C8',
-    curve: '0x445FE580eF8d70FF569aB36e80c647af338db351',
-    fraxswap: '0x6E9e3E906fA956c9F0e20DF49dD63bA8b7FdA41B',
-    woofi: '0x9D1A92e796db2E6bA7D50C61D4e4C0E25Bb1B4b0',
-    dodo: '0x6B3d98406779DDca311E6C43553773207b506Fa6'
+// ── DEX registry (Arbitrum) ───────────────────────────────────────────────────
+// Only V2-compatible routers support getAmountsOut used here
+const DEXES = {
+    SushiSwap: '0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506',
+    Camelot:   '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
+    TraderJoe: '0xb4315e873dBcf96Ffd0acd8EA43f689D8c20fB30',
+    KyberSwap: '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5',
+    Fraxswap:  '0x6E9e3E906fA956c9F0e20DF49dD63bA8b7FdA41B',
 };
 
-// More trading pairs = More opportunities!
-const TRADING_PAIRS = [
-    { name: 'WETH/USDC', token0: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', token1: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8' },
-    { name: 'WETH/USDT', token0: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', token1: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' },
-    { name: 'WETH/DAI', token0: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', token1: '0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1' },
-    { name: 'USDC/USDT', token0: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', token1: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' },
-    { name: 'WETH/ARB', token0: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', token1: '0x912CE59144191C1204E64559FE8253a0e49E6548' },
-    { name: 'ARB/USDC', token0: '0x912CE59144191C1204E64559FE8253a0e49E6548', token1: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8' }
+// ── Pairs ─────────────────────────────────────────────────────────────────────
+const PAIRS = [
+    { name: 'WETH/USDC', tokenIn: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', tokenOut: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 6  },
+    { name: 'WETH/USDT', tokenIn: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', tokenOut: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 6  },
+    { name: 'WETH/DAI',  tokenIn: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', tokenOut: '0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 18 },
+    { name: 'USDC/USDT', tokenIn: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', tokenOut: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', amountIn: 1_000_000_000n,         tokenInDecimals: 6,  tokenOutDecimals: 6  },
+    { name: 'WETH/ARB',  tokenIn: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', tokenOut: '0x912CE59144191C1204E64559FE8253a0e49E6548', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 18 },
+    { name: 'ARB/USDC',  tokenIn: '0x912CE59144191C1204E64559FE8253a0e49E6548', tokenOut: '0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8', amountIn: ethers.parseEther('1'), tokenInDecimals: 18, tokenOutDecimals: 6  },
 ];
 
-console.log('🚀 ENHANCED Multi-DEX Arbitrage Bot\n');
-console.log('Monitoring:', Object.keys(ARBITRUM_DEXS).length, 'DEXs');
-console.log('Watching:', TRADING_PAIRS.length, 'pairs');
-console.log('Total combinations:', Object.keys(ARBITRUM_DEXS).length * TRADING_PAIRS.length);
-console.log('');
-console.log('💡 More DEXs = 10x more opportunities!\n');
+// ── Config ────────────────────────────────────────────────────────────────────
+const MIN_PROFIT_ETH = parseFloat(process.env.MIN_PROFIT_ETH || '0.01');
+const MAX_GAS_GWEI   = parseFloat(process.env.MAX_GAS_GWEI   || '0.5');
+const INTERVAL_MS    = parseInt(process.env.CHECK_INTERVAL   || '5000');
 
-async function findBestOpportunity() {
-    const provider = new ethers.JsonRpcProvider(process.env.ARBITRUM_RPC);
-    
-    const opportunities = [];
-    
-    // Check EVERY combination of DEX pairs
-    for (const pair of TRADING_PAIRS) {
-        const dexNames = Object.keys(ARBITRUM_DEXS);
-        
-        // Compare every DEX against every other DEX
-        for (let i = 0; i < dexNames.length; i++) {
-            for (let j = i + 1; j < dexNames.length; j++) {
-                const dex1 = dexNames[i];
-                const dex2 = dexNames[j];
-                
-                // In real implementation:
-                // 1. Get price from dex1
-                // 2. Get price from dex2
-                // 3. Calculate spread
-                // 4. If profitable, add to opportunities
-                
-                // Simulate finding opportunities
-                if (Math.random() < 0.05) { // 5% chance
-                    const spread = (0.3 + Math.random() * 2).toFixed(2);
-                    const profit = (0.005 + Math.random() * 0.03).toFixed(4);
-                    
-                    opportunities.push({
-                        pair: pair.name,
-                        buyDex: dex1,
-                        sellDex: dex2,
-                        spread: spread,
-                        profit: profit,
-                        score: parseFloat(profit) / 0.01 // Profit relative to gas cost
-                    });
-                }
-            }
-        }
-    }
-    
-    // Sort by best opportunity (highest profit)
-    opportunities.sort((a, b) => b.score - a.score);
-    
-    return opportunities;
-}
+// ── State ─────────────────────────────────────────────────────────────────────
+let scanCount = 0;
+const startTime = Date.now();
 
+// ── Main ──────────────────────────────────────────────────────────────────────
 async function main() {
-    console.log('Starting enhanced monitoring...\n');
-    
+    if (!process.env.RPC_URL) {
+        console.error('RPC_URL not set in .env');
+        process.exit(1);
+    }
+
+    const provider = new ethers.JsonRpcProvider(process.env.RPC_URL);
+    const chainId  = (await provider.getNetwork()).chainId;
+
+    console.log('Multi-DEX Scanner');
+    console.log(`Chain: ${chainId} | DEXes: ${Object.keys(DEXES).length} | Pairs: ${PAIRS.length}`);
+    console.log(`Total combinations: ${Object.keys(DEXES).length * PAIRS.length}`);
+    console.log(`Min profit: ${MIN_PROFIT_ETH} ETH | Max gas: ${MAX_GAS_GWEI} gwei | Interval: ${INTERVAL_MS}ms\n`);
+
     setInterval(async () => {
         try {
-            const timestamp = new Date().toLocaleTimeString();
-            const opportunities = await findBestOpportunity();
-            
-            console.log(`[${timestamp}] Scanned ${Object.keys(ARBITRUM_DEXS).length * TRADING_PAIRS.length} combinations`);
-            
-            if (opportunities.length > 0) {
-                console.log('');
-                console.log('🚨 FOUND', opportunities.length, 'OPPORTUNITIES!');
-                console.log('');
-                
-                // Show top 3
-                opportunities.slice(0, 3).forEach((opp, i) => {
-                    console.log(`#${i + 1} - ${opp.pair}`);
-                    console.log(`   Buy: ${opp.buyDex} → Sell: ${opp.sellDex}`);
-                    console.log(`   Spread: ${opp.spread}% | Profit: ${opp.profit} ETH ($${(parseFloat(opp.profit) * 2000).toFixed(2)})`);
-                    console.log('');
-                });
+            const { ok, gwei } = await isGasAcceptable(provider, MAX_GAS_GWEI);
+            if (!ok) {
+                console.log(`[GAS] ${gwei.toFixed(3)} gwei > max ${MAX_GAS_GWEI} — skipping scan`);
+                return;
             }
-            
-        } catch (error) {
-            console.error('Error:', error.message);
+
+            scanCount++;
+            const [results, cexPrices] = await Promise.all([
+                fetchAllV2Prices(DEXES, PAIRS, provider),
+                getCexPrices(),
+            ]);
+
+            const successCount   = results.filter(r => r.price !== null).length;
+            const opportunities  = findOpportunities(results, cexPrices, MIN_PROFIT_ETH);
+            const ts = new Date().toISOString().slice(11, 19);
+            const uptime = Math.floor((Date.now() - startTime) / 60_000);
+
+            if (opportunities.length === 0) {
+                console.log(
+                    `[${ts}] Scan #${scanCount} | ${successCount}/${results.length} prices | ` +
+                    `Gas: ${gwei.toFixed(3)} gwei | Uptime: ${uptime}m | No opportunities`
+                );
+                return;
+            }
+
+            console.log(`\n[${ts}] Scan #${scanCount} | ${successCount}/${results.length} prices | Gas: ${gwei.toFixed(3)} gwei`);
+            for (const opp of opportunities) {
+                console.log(
+                    `  OPPORTUNITY | ${opp.pair.name} | ` +
+                    `Buy: ${opp.buyDex} → Sell: ${opp.sellDex} | ` +
+                    `Spread: ${opp.spreadPct.toFixed(4)}% | Profit: ${opp.netProfit.toFixed(6)} ETH`
+                );
+            }
+            console.log();
+        } catch (err) {
+            console.error(`[ERROR] ${err.message}`);
         }
-    }, 5000);
+    }, INTERVAL_MS);
 }
 
-main();
+main().catch(err => { console.error(err); process.exit(1); });

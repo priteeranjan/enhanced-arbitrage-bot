@@ -14,9 +14,13 @@
     "bot:triangular": "node bot/triangular-arb.js",
     "bot:flashbots": "node bot/flashbots-bot.js",
     "bot:speed": "node bot/speed-optimized-bot.js",
-    "bot:auto": "node bot/auto-execute-bot.js"
+    "bot:auto": "node bot/auto-execute-bot.js",
+    "bot:funding": "node bot/funding-rate-arb.js",
+    "bot:cross-chain": "node bot/cross-chain-arb.js",
+    "bot:liquidation": "node bot/liquidation-hunter.js"
   },
   "dependencies": {
+    "@flashbots/ethers-provider-bundle": "^2.0.0",
     "dotenv": "^16.3.1",
     "ethers": "^6.9.0",
     "express": "^5.2.1",

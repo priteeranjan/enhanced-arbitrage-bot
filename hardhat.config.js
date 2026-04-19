@@ -12,9 +12,8 @@ module.exports = {
     }
   },
   networks: {
-    // ARBITRUM MAINNET - Real money but LOW GAS!
     arbitrum: {
-      url: process.env.ARBITRUM_RPC || `https://arb-mainnet.g.alchemy.com/v2/${process.env.ALCHEMY_API_KEY}`,
+      url: process.env.RPC_URL || `https://arb-mainnet.g.alchemy.com/v2/${process.env.ALCHEMY_API_KEY}`,
       accounts: process.env.PRIVATE_KEY ? [process.env.PRIVATE_KEY] : [],
       chainId: 42161,
       gasPrice: "auto"
