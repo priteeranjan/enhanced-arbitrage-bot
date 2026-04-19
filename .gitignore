@@ -39,3 +39,7 @@ typechain-types/
 # Build
 dist/
 build/
+
+# Rust
+rust/target/
+target/
